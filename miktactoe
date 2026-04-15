@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>MIKTACTOE 🔥</title>
+
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+
+<style>
+body {
+  margin:0;
+  font-family: Arial;
+  background: radial-gradient(circle,#000,#111);
+  color:white;
+  text-align:center;
+}
+
+h1 {
+  color:#ff0033;
+  text-shadow:0 0 15px #ff0033;
+}
+
+.board {
+  display:grid;
+  grid-template-columns:repeat(3,120px);
+  gap:10px;
+  justify-content:center;
+  margin-top:20px;
+}
+
+.cell {
+  width:120px;
+  height:120px;
+  font-size:3rem;
+  border:none;
+  border-radius:15px;
+  background:#111;
+  color:white;
+  cursor:pointer;
+  box-shadow:0 0 10px #ff0033;
+}
+
+.win { background:#ff0033 !important; }
+
+button {
+  margin:10px;
+  padding:10px;
+  border:none;
+  border-radius:10px;
+  background:#ff0033;
+  color:white;
+  cursor:pointer;
+}
+</style>
+</head>
+
+<body>
+
+<h1>🔥 MIKTACTOE 🔥</h1>
+
+<button onclick="login()">Login con Google</button>
+<p id="user"></p>
+
+<p id="status">Cargando...</p>
+
+<div class="board" id="board"></div>
+
+<button onclick="resetGame()">Reiniciar</button>
+<button onclick="playAI()">Modo IA</button>
+
+<h3>🏆 Ranking</h3>
+<div id="ranking"></div>
+
+<audio autoplay loop>
+  <source src="https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3">
+</audio>
+
+<script>
+/* 🔥 CONFIG FIREBASE */
+const firebaseConfig = {
+  apiKey: "TU_API_KEY",
+  authDomain: "TU_APP.firebaseapp.com",
+  databaseURL: "https://TU_APP-default-rtdb.firebaseio.com",
+  projectId: "TU_APP"
+};
+
+firebase.initializeApp(firebaseConfig);
+
+const db = firebase.database();
+const auth = firebase.auth();
+
+/* 🔐 LOGIN */
+function login() {
+  const provider = new firebase.auth.GoogleAuthProvider();
+  auth.signInWithPopup(provider);
+}
+
+auth.onAuthStateChanged(user=>{
+  if(user){
+    document.getElementById("user").innerText="👤 "+user.displayName;
+  }
+});
+
+/* 🎮 GAME ID */
+let gameId=new URLSearchParams(location.search).get("game");
+if(!gameId){
+  gameId=Math.random().toString(36).substr(2,6);
+  location.search="?game="+gameId;
+}
+
+const gameRef=db.ref("games/"+gameId);
+
+/* 🧠 STATE */
+let player=null;
+let board=["","","","","","","","",""];
+let turn="X";
+let active=true;
+
+/* 🧩 BOARD */
+const boardDiv=document.getElementById("board");
+for(let i=0;i<9;i++){
+  const btn=document.createElement("button");
+  btn.className="cell";
+  btn.onclick=()=>play(i);
+  boardDiv.appendChild(btn);
+}
+
+/* 👥 PLAYERS */
+gameRef.child("players").once("value",snap=>{
+  const p=snap.val()||{};
+  if(!p.X){player="X";gameRef.child("players/X").set(true);}
+  else if(!p.O){player="O";gameRef.child("players/O").set(true);}
+  else document.getElementById("status").innerText="Sala llena";
+
+  document.getElementById("status").innerText="Eres: "+player;
+});
+
+/* 🔄 SYNC */
+gameRef.on("value",snap=>{
+  const d=snap.val();
+  if(!d)return;
+  board=d.board||board;
+  turn=d.turn||"X";
+  active=d.active!==false;
+  updateUI();
+});
+
+/* 🎯 PLAY */
+function play(i){
+  if(!active||board[i]!==""||player!==turn)return;
+
+  board[i]=player;
+
+  let win=checkWinner();
+
+  gameRef.set({
+    board:board,
+    turn:player==="X"?"O":"X",
+    active:!win
+  });
+
+  if(win) saveWin();
+}
+
+/* 🧠 IA */
+function playAI(){
+  let empty=board.map((v,i)=>v==""?i:null).filter(v=>v!==null);
+  if(empty.length===0)return;
+  let move=empty[Math.floor(Math.random()*empty.length)];
+  board[move]="O";
+  updateUI();
+}
+
+/* 🏆 WIN */
+const wins=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+
+function checkWinner(){
+  for(let c of wins){
+    let[a,b,d]=c;
+    if(board[a]&&board[a]===board[b]&&board[a]===board[d]){
+      highlight(c);
+      return true;
+    }
+  }
+  return false;
+}
+
+function highlight(c){
+  c.forEach(i=>{
+    document.querySelectorAll(".cell")[i].classList.add("win");
+  });
+}
+
+/* 🏆 RANKING */
+function saveWin(){
+  const user=auth.currentUser;
+  if(!user)return;
+  const ref=db.ref("ranking/"+user.uid);
+  ref.transaction(d=>(d||0)+1);
+}
+
+db.ref("ranking").orderByValue().limitToLast(5).on("value",snap=>{
+  let html="";
+  snap.forEach(u=>{
+    html+="<p>🔥 "+u.val()+" wins</p>";
+  });
+  document.getElementById("ranking").innerHTML=html;
+});
+
+/* UI */
+function updateUI(){
+  document.querySelectorAll(".cell").forEach((c,i)=>c.textContent=board[i]);
+  document.getElementById("status").innerText=
+    active?"Turno: "+turn:"Finalizado";
+}
+
+/* RESET */
+function resetGame(){
+  gameRef.set({
+    board:["","","","","","","","",""],
+    turn:"X",
+    active:true
+  });
+}
+</script>
+
+</body>
+</html>
